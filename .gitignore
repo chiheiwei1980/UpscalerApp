@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+models/
+gfpgan/
+build/
+dist/
+*.spec
+*.pb
+*.log
+.env
