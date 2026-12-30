@@ -7,11 +7,44 @@ os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import logging
+import socket
 import gradio as gr
 from core.model import Upscaler, RESOLUTION_CHOICES
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("UpscalerApp")
+
+
+def get_lan_ip() -> str:
+    """使用內建 socket 偵測本機預設網路介面的區網 IP（不發送實際封包）。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+
+
+def find_available_port(preferred_port: int = 7860, max_tries: int = 100) -> int:
+    """優先使用指定連接埠，若被佔用或系統保留則自動向後尋找可用連接埠。"""
+    for port in range(preferred_port, preferred_port + max_tries):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("0.0.0.0", port))
+            if port != preferred_port:
+                logger.warning(
+                    f"連接埠 {preferred_port} 目前無法使用（可能被佔用或被 Windows 系統保留），"
+                    f"已自動切換至可用連接埠 {port}。"
+                )
+            return port
+        except OSError:
+            continue
+    raise RuntimeError(
+        f"無法在 {preferred_port}–{preferred_port + max_tries - 1} 範圍內找到可用連接埠。"
+    )
 
 # 初始化 Upscaler 實例
 upscaler = Upscaler()
@@ -387,8 +420,16 @@ if __name__ == "__main__":
     logger.info("啟動 Web UI 伺服器...")
     # 預先載入/下載模型
     upscaler.load_model()
-    # 啟動 Gradio
+    # 優先使用 7860，若不可用則自動備援至可用連接埠
+    server_port = find_available_port(7860)
+    # 偵測並顯示區網連線網址
+    lan_ip = get_lan_ip()
+    logger.info("=" * 56)
+    logger.info(f"電腦本機網址：http://127.0.0.1:{server_port}")
+    logger.info(f"手機／平板連線網址（需連同一個 Wi-Fi）：http://{lan_ip}:{server_port}")
+    logger.info("=" * 56)
+    # 啟動 Gradio（開放區網連線）
     try:
-        app.launch(server_name="0.0.0.0", server_port=7860, share=False, css=custom_css)
+        app.launch(server_name="0.0.0.0", server_port=server_port, share=False, css=custom_css)
     except TypeError:
-        app.launch(server_name="0.0.0.0", server_port=7860, share=False)
+        app.launch(server_name="0.0.0.0", server_port=server_port, share=False)
